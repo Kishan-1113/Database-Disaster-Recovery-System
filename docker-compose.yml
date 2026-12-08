@@ -62,14 +62,32 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  archive-init:
+    image: alpine:3.21
+
+    command: >
+      sh -c "
+        mkdir -p /archive &&
+        chown 70:70 /archive &&
+        chmod 700 /archive
+      "
+
+    volumes:
+      - wal_archive:/archive
+
+    restart: "no"
   postgres-primary:
     image: postgres:17.3-alpine
     container_name: postgres-primary
+
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
       POSTGRES_DB: ${POSTGRES_DB:-primaryDB}
+
       POSTGRES_EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:?POSTGRES_EXPORTER_PASSWORD must be set}
+
+      POSTGRES_REPLICATOR_PASSWORD: ${POSTGRES_REPLICATOR_PASSWORD:?POSTGRES_REPLICATOR_PASSWORD must be set}
 
     command:
       - postgres
@@ -103,6 +121,10 @@ services:
       - db-network
       - monitoring-network
 
+    depends_on:
+      archive-init:
+        condition: service_completed_successfully
+
     healthcheck:
       test: [ "CMD-SHELL", "psql -U $$POSTGRES_USER -d $$POSTGRES_DB -c 'SELECT 1' >/dev/null" ]
       interval: 5s
@@ -112,7 +134,7 @@ services:
     restart: unless-stopped
 
   postgres-exporter:
-    image: prometheuscommunity/postgres-exporter:latest
+    image: prometheuscommunity/postgres-exporter
     container_name: postgres-exporter
     environment:
       DATA_SOURCE_URI: "postgres-primary:5432/${POSTGRES_DB}?sslmode=disable"
@@ -126,8 +148,24 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+
+    volumes:
+      - ./Monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+
+    ports:
+      - "9090:9090"
+    networks:
+      - monitoring-network
+    depends_on:
+      - postgres-exporter
+    restart: unless-stopped
+
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:latest-distroless-slim
     container_name: grafana
     environment:
       GF_SECURITY_ADMIN_USER: admin
