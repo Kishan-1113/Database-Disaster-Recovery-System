@@ -123,6 +123,9 @@ services:
       - db-network
       - monitoring-network
 
+    ports:
+      - "5432:5432"
+
     depends_on:
       archive-init:
         condition: service_completed_successfully
